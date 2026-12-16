@@ -106,6 +106,22 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument("--mc-version", default=DEFAULT_MC_VERSION, choices=list(DATA_VERSIONS))
     p_build.add_argument("--no-preview", action="store_true")
 
+    p_design = sub.add_parser("design", help="VLM designs a node build from a prompt, "
+                                             "comparing renders with a reference image")
+    p_design.add_argument("prompt")
+    p_design.add_argument("-o", "--output")
+    p_design.add_argument("--iterations", type=int, default=3, help="render/critique rounds")
+    p_design.add_argument("--image", help="use this reference image instead of generating one")
+    p_design.add_argument("--reference", choices=("auto", "local", "api", "none"), default="auto",
+                          help="how to make the reference image (auto: local GPU, else free API)")
+    p_design.add_argument("--vlm-url", default=None, help="OpenAI-compatible base URL "
+                          "(default $MC3D_VLM_URL or http://localhost:11434/v1 = Ollama)")
+    p_design.add_argument("--vlm-model", default=None,
+                          help="model name (default $MC3D_VLM_MODEL or qwen2.5vl:7b)")
+    p_design.add_argument("--mc-version", default=DEFAULT_MC_VERSION, choices=list(DATA_VERSIONS))
+    p_design.add_argument("--seed", type=int, default=0)
+    p_design.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"))
+
     p_info = sub.add_parser("api-info", help="show the API of a Hugging Face Space")
     p_info.add_argument("space", help="e.g. trellis-community/TRELLIS")
     p_info.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"))
@@ -122,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
                          help="bake textures (slower); default uses fast vertex colors")
     p_serve.add_argument("--steps", type=int, default=12, help="TRELLIS sampling steps")
     p_serve.add_argument("--no-warmup", action="store_true")
+    p_serve.add_argument("--vlm-url", default=None,
+                         help="VLM for /ai3d build (default $MC3D_VLM_URL or local Ollama)")
+    p_serve.add_argument("--vlm-model", default=None)
     p_serve.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"))
     p_serve.add_argument("--trellis-dir", default=os.environ.get("MC3D_TRELLIS_DIR"),
                          help="path of the TRELLIS checkout (default $MC3D_TRELLIS_DIR)")
@@ -147,6 +166,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 1
         return 0
+    if args.command == "design":
+        from .vlm.client import VLMClient
+        from .vlm.loop import Designer, DesignError, make_reference
+        client = VLMClient()
+        if args.vlm_url:
+            client.url = args.vlm_url
+        if args.vlm_model:
+            client.model = args.vlm_model
+        out = _output(args, _slug(args.prompt))
+        out_dir, name = os.path.dirname(os.path.abspath(out)), os.path.splitext(os.path.basename(out))[0]
+        try:
+            reference = args.image or make_reference(
+                args.prompt, os.path.join(out_dir, name + "_reference.png"), args.seed,
+                args.reference, args.hf_token)
+            result = Designer(client).design(args.prompt, out_dir, name, args.iterations,
+                                             reference, args.mc_version)
+        except (DesignError, RuntimeError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        print(f"\nDone after {result.iterations} iteration(s)")
+        print(f"  schematic : {result.schem_path}")
+        print(f"  spec      : {os.path.join(out_dir, name + '.json')}  (edit and rerun with mc3d build)")
+        print(f"  render    : {result.render_path}")
+        return 0
     if args.command == "doctor":
         from .doctor import run
         return run(args.trellis_dir)
@@ -155,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             os.environ["MC3D_TRELLIS_DIR"] = args.trellis_dir
         from .server import serve
         serve(args.host, args.port, args.backend, args.out_dir, args.hf_token, args.api_key,
-              args.quality, args.steps, not args.no_warmup)
+              args.quality, args.steps, not args.no_warmup, args.vlm_url, args.vlm_model)
         return 0
 
     try:

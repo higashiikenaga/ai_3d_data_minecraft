@@ -66,7 +66,10 @@ class Generator:
     """Runs jobs on the configured backend ("local" GPU or free "cloud" APIs)."""
 
     def __init__(self, backend: str, out_dir: str, hf_token: str | None = None,
-                 quality: bool = False, steps: int = 12):
+                 quality: bool = False, steps: int = 12, vlm_url: str | None = None,
+                 vlm_model: str | None = None):
+        self.vlm_url = vlm_url
+        self.vlm_model = vlm_model
         self.backend = backend
         self.out_dir = out_dir
         self.hf_token = hf_token
@@ -75,6 +78,8 @@ class Generator:
         os.makedirs(out_dir, exist_ok=True)
 
     def run(self, job: Job, set_stage) -> None:
+        if job.params.get("mode") == "design":
+            return self.run_design(job, set_stage)
         p = job.params
         stem = os.path.join(self.out_dir, f"{job.name}_{job.id}")
         seed = int(p.get("seed", 0))
@@ -130,6 +135,49 @@ class Generator:
         job.preview_path = result.preview_path
 
 
+    def run_design(self, job: Job, set_stage) -> None:
+        """Node build designed by a VLM (see mc3d.vlm)."""
+        from .vlm.client import VLMClient
+        from .vlm.loop import Designer, make_reference
+
+        p = job.params
+        name = f"{job.name}_{job.id}"
+        seed = int(p.get("seed", 0))
+        reference = None
+        if p.get("image_base64"):
+            reference = os.path.join(self.out_dir, name + "_reference.png")
+            with open(reference, "wb") as f:
+                f.write(base64.b64decode(p["image_base64"]))
+        elif p.get("reference", True):
+            set_stage("reference")
+            ref_backend = "local" if self.backend == "local" else "api"
+            try:
+                reference = make_reference(p["prompt"], os.path.join(self.out_dir, name + "_reference.png"),
+                                           seed, ref_backend, self.hf_token, log=lambda *_: None)
+            except Exception:
+                reference = make_reference(p["prompt"], os.path.join(self.out_dir, name + "_reference.png"),
+                                           seed, "api", self.hf_token, log=lambda *_: None)
+        client = VLMClient()
+        if self.vlm_url:
+            client.url = self.vlm_url
+        if self.vlm_model:
+            client.model = self.vlm_model
+        iterations = int(p.get("iterations", 3))
+
+        def log(msg: str) -> None:
+            if "iteration" in msg:
+                set_stage(f"design {msg.split('iteration ')[1].split(':')[0]}/{iterations}")
+
+        set_stage("design")
+        result = Designer(client, log=log).design(p["prompt"], self.out_dir, name, iterations,
+                                                 reference, p.get("mc_version", DEFAULT_MC_VERSION))
+        job.shape = result.stats["shape"]
+        job.block_count = result.stats["block_count"]
+        job.top_blocks = dict(list(result.stats["block_usage"].items())[:8])
+        job.schem_path = result.schem_path
+        job.preview_path = result.render_path
+
+
 def validate(params: dict) -> dict:
     if not isinstance(params, dict):
         raise ValueError("body must be a JSON object")
@@ -147,6 +195,10 @@ def validate(params: dict) -> dict:
     if palette and set(palette) - set(PALETTE_GROUPS):
         raise ValueError(f"palette groups must be from {', '.join(PALETTE_GROUPS)}")
     params["palette"] = palette
+    if params.get("mode", "model") not in ("model", "design"):
+        raise ValueError("mode must be model or design")
+    if not 1 <= int(params.get("iterations", 3)) <= 6:
+        raise ValueError("iterations must be between 1 and 6")
     if params.get("fit", "max") not in ("max", "height"):
         raise ValueError("fit must be max or height")
     return params
@@ -273,7 +325,7 @@ def make_handler(manager: JobManager, api_key: str | None):
 def serve(host: str = "127.0.0.1", port: int = 8765, backend: str = "local",
           out_dir: str = "output/server", hf_token: str | None = None,
           api_key: str | None = None, quality: bool = False, steps: int = 12,
-          warmup: bool = True) -> None:
+          warmup: bool = True, vlm_url: str | None = None, vlm_model: str | None = None) -> None:
     if backend == "local" and warmup:
         print("[serve] loading models onto the GPU ...", flush=True)
         from .local.models import warmup as do_warmup
@@ -283,7 +335,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765, backend: str = "local",
             print(f"[serve] text-to-image model not loaded ({e}); will use the free API",
                   flush=True)
             do_warmup(text=False)
-    manager = JobManager(Generator(backend, out_dir, hf_token, quality, steps))
+    manager = JobManager(Generator(backend, out_dir, hf_token, quality, steps, vlm_url, vlm_model))
     httpd = ThreadingHTTPServer((host, port), make_handler(manager, api_key))
     print(f"[serve] backend={backend} listening on http://{host}:{port}", flush=True)
     try:

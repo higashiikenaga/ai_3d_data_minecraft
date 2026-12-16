@@ -56,9 +56,10 @@ import java.util.stream.Collectors;
 public final class AI3DPlugin extends JavaPlugin implements Listener, TabCompleter {
     private static final String PREFIX = ChatColor.AQUA + "[AI3D] " + ChatColor.RESET;
     private static final List<String> SUBCOMMANDS =
-            Arrays.asList("confirm", "cancel", "here", "status", "load", "reload", "help");
+            Arrays.asList("build", "confirm", "cancel", "here", "status", "load", "reload", "help");
     private static final List<String> FLAGS =
-            Arrays.asList("--size", "--fill", "--hollow", "--quality", "--seed", "--palette", "--height");
+            Arrays.asList("--size", "--fill", "--hollow", "--quality", "--seed", "--palette", "--height",
+                    "--iterations");
 
     private GeneratorClient client;
     /** Players with a generation in progress -> job id ("" while submitting). */
@@ -126,6 +127,13 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
             case "status":
                 status(player);
                 return true;
+            case "build":
+                if (args.length < 2) {
+                    player.sendMessage(PREFIX + "使い方: /" + label + " build <プロンプト> [--iterations N]");
+                } else {
+                    generate(player, Arrays.copyOfRange(args, 1, args.length), true);
+                }
+                return true;
             case "load":
                 if (args.length < 2) {
                     player.sendMessage(PREFIX + "使い方: /" + label + " load <schem名>");
@@ -134,7 +142,7 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
                 }
                 return true;
             default:
-                generate(player, args);
+                generate(player, args, false);
                 return true;
         }
     }
@@ -143,6 +151,8 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
         s.sendMessage(PREFIX + "AIで3Dを生成して建築にします");
         s.sendMessage(ChatColor.YELLOW + "/" + label + " <プロンプト> [--size N] [--fill] [--quality] [--seed N] [--palette wool,concrete]");
         s.sendMessage(ChatColor.GRAY + "  例: /" + label + " a medieval castle with towers --size 64");
+        s.sendMessage(ChatColor.YELLOW + "/" + label + " build <プロンプト> [--iterations N]" + ChatColor.GRAY
+                + "  AIがノードで設計 (家・城など構造が大事な建物向け)");
         s.sendMessage(ChatColor.YELLOW + "/" + label + " confirm" + ChatColor.GRAY + "  表示中の範囲に貼り付け (//undo で戻せます)");
         s.sendMessage(ChatColor.YELLOW + "/" + label + " here" + ChatColor.GRAY + "     今いる場所に範囲を移動");
         s.sendMessage(ChatColor.YELLOW + "/" + label + " cancel" + ChatColor.GRAY + "   キャンセル");
@@ -168,7 +178,7 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
 
     // ------------------------------------------------------------------ generation
 
-    private void generate(Player player, String[] args) {
+    private void generate(Player player, String[] args, boolean design) {
         UUID id = player.getUniqueId();
         if (running.containsKey(id)) {
             player.sendMessage(PREFIX + ChatColor.RED + "生成中のジョブがあります。/ai3d status で確認できます");
@@ -177,14 +187,18 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
         JsonObject params;
         try {
             params = parseArgs(player, args);
+            if (design) {
+                params.addProperty("mode", "design");
+            }
         } catch (IllegalArgumentException e) {
             player.sendMessage(PREFIX + ChatColor.RED + e.getMessage());
             return;
         }
         running.put(id, "");
         String prompt = params.get("prompt").getAsString();
-        player.sendMessage(PREFIX + "生成を開始します: " + ChatColor.WHITE + prompt
-                + ChatColor.GRAY + " (" + params.get("size").getAsInt() + "ブロック)");
+        player.sendMessage(PREFIX + (design ? "AIが建築を設計します: " : "生成を開始します: ")
+                + ChatColor.WHITE + prompt + ChatColor.GRAY
+                + (design ? "" : " (" + params.get("size").getAsInt() + "ブロック)"));
 
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             String jobId;
@@ -213,6 +227,7 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
         boolean quality = false;
         boolean height = false;
         Integer seed = null;
+        Integer iterations = null;
         String palette = getConfig().getString("palette", "");
         List<String> words = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
@@ -224,6 +239,12 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
                     break;
                 case "--seed":
                     seed = parseInt(args, ++i, "--seed");
+                    break;
+                case "--iterations":
+                    iterations = parseInt(args, ++i, "--iterations");
+                    if (iterations < 1 || iterations > 6) {
+                        throw new IllegalArgumentException("--iterations は 1〜6 で指定してください");
+                    }
                     break;
                 case "--palette":
                     if (++i >= args.length) throw new IllegalArgumentException("--palette の値がありません");
@@ -260,6 +281,9 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
         p.addProperty("fit", height ? "height" : "max");
         p.addProperty("seed", seed != null ? seed : (int) (Math.random() * 1_000_000));
         p.addProperty("mc_version", detectMcVersion());
+        if (iterations != null) {
+            p.addProperty("iterations", iterations);
+        }
         if (palette != null && !palette.isEmpty()) {
             p.addProperty("palette", palette);
         }
@@ -353,7 +377,14 @@ public final class AI3DPlugin extends JavaPlugin implements Listener, TabComplet
     }
 
     private static String stageLabel(String stage) {
+        if (stage.startsWith("design ")) {
+            return "AIが設計を見直し中 (" + stage.substring(7) + "回目)";
+        }
         switch (stage) {
+            case "reference":
+                return "見本画像を生成中";
+            case "design":
+                return "AIが設計中";
             case "text→image":
                 return "画像を生成中";
             case "image→3D":

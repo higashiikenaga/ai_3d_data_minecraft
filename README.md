@@ -90,6 +90,18 @@ mc3d build examples/house.json --set floors=3 --set w=15
 
 ノードの一覧と書き方は [docs/NODES.md](docs/NODES.md) を参照してください。
 
+### AI にノードで設計させる (mc3d design)
+
+画像を見られるAI(VLM、ローカルの Ollama など)がノードJSONを書き、
+完成予想図を見本画像と見比べて直すのをくり返します。
+
+```bash
+ollama pull qwen2.5vl:7b
+mc3d design "a medieval stone house with a red roof" -o output/house.schem
+```
+
+ゲーム内では `/ai3d build <プロンプト>`。詳しくは [docs/VLM.md](docs/VLM.md)。
+
 ## Minecraft サーバー内のコマンドから生成する
 
 `/ai3d <プロンプト>` と打つだけで、生成から貼り付けまでゲーム内で完結します。
@@ -129,6 +141,7 @@ GitHub Actions でもビルドしているので、Actions の実行結果から
 | コマンド | 説明 |
 |---|---|
 | `/ai3d <プロンプト> [--size N] [--fill] [--quality] [--seed N] [--palette wool,concrete] [--height]` | 生成開始 (プロンプトは英語推奨) |
+| `/ai3d build <プロンプト> [--iterations N]` | AI がノードで設計 (家・城など構造が大事な建物向け、docs/VLM.md) |
 | `/ai3d confirm` | 表示中の範囲に貼り付け (`//undo` で戻せる) |
 | `/ai3d here` | 今いる場所に範囲を移動 |
 | `/ai3d cancel` | キャンセル |
