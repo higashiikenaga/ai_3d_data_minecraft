@@ -1,0 +1,19 @@
+{
+  "name": "round_tower",
+  "description": "Round stone tower with arrow slits, battlement ring and a dome",
+  "params": {"r": 5, "h": 20},
+  "nodes": [
+    {"id": "body", "op": "cylinder", "at": [0, 0, 0], "radius": "r", "height": "h", "hollow": true,
+     "block": "stone_bricks"},
+    {"id": "slits", "op": "array", "count": 4, "step": [0, 4, 0],
+     "of": {"op": "union", "inputs": [
+       {"op": "box", "at": ["-r", 4, 0], "size": [1, 2, 1], "block": "air"},
+       {"op": "box", "at": ["r", 4, 0], "size": [1, 2, 1], "block": "air"}
+     ]}},
+    {"id": "ring", "op": "cylinder", "at": [0, "h", 0], "radius": "r+1", "height": 1, "hollow": true,
+     "block": "polished_andesite"},
+    {"id": "dome", "op": "sphere", "at": [0, "h+1", 0], "radius": "r", "part": "top", "hollow": true,
+     "block": "dark_oak_planks"},
+    {"id": "out", "op": "union", "inputs": ["body", "slits", "ring", "dome"]}
+  ]
+}

@@ -98,6 +98,14 @@ def main(argv: list[str] | None = None) -> int:
     p_model.add_argument("model")
     _add_convert_args(p_model)
 
+    p_build = sub.add_parser("build", help="node graph (JSON) → .schem, geometry-nodes style")
+    p_build.add_argument("spec", help="build spec JSON (see docs/NODES.md and examples/)")
+    p_build.add_argument("-o", "--output")
+    p_build.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                         help="override a parameter, e.g. --set floors=3 (repeatable)")
+    p_build.add_argument("--mc-version", default=DEFAULT_MC_VERSION, choices=list(DATA_VERSIONS))
+    p_build.add_argument("--no-preview", action="store_true")
+
     p_info = sub.add_parser("api-info", help="show the API of a Hugging Face Space")
     p_info.add_argument("space", help="e.g. trellis-community/TRELLIS")
     p_info.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"))
@@ -123,6 +131,22 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.command == "build":
+        from .nodes import BuildError, build_to_schem, load_spec
+        try:
+            overrides = {}
+            for item in args.set:
+                key, sep, value = item.partition("=")
+                if not sep:
+                    raise BuildError(f"--set expects NAME=VALUE, got {item!r}")
+                overrides[key.strip()] = value.strip()
+            stem = _slug(os.path.splitext(os.path.basename(args.spec))[0])
+            build_to_schem(load_spec(args.spec), _output(args, stem), overrides,
+                           args.mc_version, preview=not args.no_preview)
+        except (BuildError, OSError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "doctor":
         from .doctor import run
         return run(args.trellis_dir)

@@ -1,0 +1,23 @@
+{
+  "name": "medieval_house",
+  "description": "2-floor stone house with a gabled spruce roof, windows and a door",
+  "params": {"w": 11, "d": 9, "floor_h": 4, "floors": 2},
+  "nodes": [
+    {"id": "walls", "op": "box", "size": ["w", "floor_h*floors+1", "d"], "hollow": true, "ceiling": false,
+     "block": "stone_bricks"},
+    {"id": "corners", "op": "union", "inputs": [
+      {"op": "box", "at": [0, 0, 0], "size": [1, "walls.h", 1], "block": "spruce_log[axis=y]"},
+      {"op": "box", "at": ["w-1", 0, 0], "size": [1, "walls.h", 1], "block": "spruce_log[axis=y]"},
+      {"op": "box", "at": [0, 0, "d-1"], "size": [1, "walls.h", 1], "block": "spruce_log[axis=y]"},
+      {"op": "box", "at": ["w-1", 0, "d-1"], "size": [1, "walls.h", 1], "block": "spruce_log[axis=y]"}
+    ]},
+    {"id": "floors", "op": "array", "count": "floors-1", "step": [0, "floor_h", 0],
+     "of": {"op": "box", "at": [1, "floor_h", 1], "size": ["w-2", 1, "d-2"], "block": "spruce_planks"}},
+    {"id": "win", "op": "windows", "on": "walls", "rows": "floors", "row_height": "floor_h",
+     "sill": 2, "height": 2, "spacing": 2},
+    {"id": "door", "op": "door", "on": "walls", "face": "south"},
+    {"id": "roof", "op": "gable_roof", "on": "walls", "block": "spruce_stairs", "gable": "spruce_planks",
+     "overhang": 1},
+    {"id": "out", "op": "union", "inputs": ["walls", "corners", "floors", "win", "door", "roof"]}
+  ]
+}

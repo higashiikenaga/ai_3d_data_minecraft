@@ -77,6 +77,19 @@ mc3d api-info trellis-community/TRELLIS
    ```
    既定ではプレイヤーの足元を中心に配置されます(`--no-center` で角基準)。
 
+## ノードで建築を組み立てる (mc3d build)
+
+家や城のように構造が大事な建物は、Blender のジオメトリノードのように
+ノードの組み合わせ(JSON)で作れます。壁・屋根・窓・ドアが正確に出て、
+パラメータを変えるだけで作り直せます。
+
+```bash
+mc3d build examples/house.json -o output/house.schem
+mc3d build examples/house.json --set floors=3 --set w=15
+```
+
+ノードの一覧と書き方は [docs/NODES.md](docs/NODES.md) を参照してください。
+
 ## Minecraft サーバー内のコマンドから生成する
 
 `/ai3d <プロンプト>` と打つだけで、生成から貼り付けまでゲーム内で完結します。
