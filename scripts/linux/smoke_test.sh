@@ -29,7 +29,7 @@ check sh -c 'mc3d schema | python -c "import json,sys; json.load(sys.stdin)"'
 check sh -c 'mc3d schema --patch | python -c "import json,sys; json.load(sys.stdin)"'
 
 step "local GPU backend (optional)"
-mc3d doctor | tail -4 || true
+mc3d doctor || true
 
 step "VLM server (optional)"
 URL="${MC3D_VLM_URL:-http://localhost:11434/v1}"
