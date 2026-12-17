@@ -34,6 +34,15 @@ scripts\windows\start_server.bat     rem /ai3d 用の生成サーバー起動
 scripts\windows\build_plugin.bat C:\minecraft\server\plugins   rem プラグインをビルドしてコピー
 ```
 
+**Linux** も同様です(`.venv` を作って入れ、動作確認までできます)。
+
+```bash
+scripts/linux/setup.sh                # インストール (Python 3.9+)
+scripts/linux/smoke_test.sh           # 動作確認 (テスト・ノードビルド・スキーマ・GPU/VLMの有無)
+scripts/linux/smoke_test.sh --vlm     # 本物のVLMで mc3d design まで試す (Ollama等が必要)
+scripts/linux/start_server.sh cloud   # /ai3d 用の生成サーバー (local も可)
+```
+
 その他のOS:
 
 ```bash
