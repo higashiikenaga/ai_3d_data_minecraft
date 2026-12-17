@@ -56,7 +56,25 @@ GPU が来る前やうまく入らないときも、`start_server.bat cloud` な
 > ビルドに失敗することがあります。その場合は `[NG]` の行を教えてもらえれば対応します。
 > どうしても動かない場合は、下の WSL2 手順が確実です。
 
-## 手順 (Ubuntu / WSL2)
+## 手順 (Linux / WSL2): スクリプトで一括
+
+```bash
+git pull
+scripts/linux/setup_gpu.sh                # PyTorch(CUDA 12.4)・xformers・spconv・TRELLIS・diffusers を .venv に導入
+scripts/linux/setup_gpu.sh --quality      # テクスチャ焼き込み用の拡張も (nvcc が CUDA 12.x であること)
+PYTHON=python3.11 scripts/linux/setup_gpu.sh   # Python を指定 (3.9〜3.12 が対象)
+DRY_RUN=1 scripts/linux/setup_gpu.sh --force   # 実行せずコマンドだけ表示
+```
+
+- PyTorch・xformers・spconv・kaolin は**ビルド済みのパッケージ**を使うので、通常は CUDA Toolkit (nvcc) は不要です
+  (`--quality` のときだけ必要)
+- NVIDIA ドライバ / GPU が見つからない、または Python が 3.13 以上の場合は、数GBをダウンロードする前に止まります
+  (`--force` で無視できます)
+- 終わると `mc3d doctor` を実行します。起動は `scripts/linux/start_server.sh`
+
+手動で行う場合は次のとおりです。
+
+## 手順 (Ubuntu / WSL2): 手動
 
 ```bash
 # 0. NVIDIA ドライバ (WSL2 の場合は Windows 側にインストール) を入れて確認
