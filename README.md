@@ -100,7 +100,8 @@ ollama pull qwen2.5vl:7b
 mc3d design "a medieval stone house with a red roof" -o output/house.schem
 ```
 
-ゲーム内では `/ai3d build <プロンプト>`。詳しくは [docs/VLM.md](docs/VLM.md)。
+ゲーム内では `/ai3d build <プロンプト>`。小型モデルでも壊れにくいよう、出力の形をJSONスキーマで強制し、
+見直しは変更点(パッチ)だけを書かせます。詳しくは [docs/VLM.md](docs/VLM.md)。
 
 ## Minecraft サーバー内のコマンドから生成する
 

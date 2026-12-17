@@ -13,6 +13,8 @@ import numpy as np
 from ..nodes import BuildError, build, build_to_schem
 from ..nodes.colors import block_color
 from ..nodes.engine import shape_to_grid
+from ..nodes.patch import PatchError, apply_patch
+from ..nodes.schema import patch_schema, spec_schema
 from ..render import render_isometric
 from . import prompts
 from .client import VLMClient, image_part, text_part
@@ -36,20 +38,37 @@ class DesignResult:
     stats: dict = field(default_factory=dict)
 
 
-def extract_spec(text: str) -> dict:
-    """Pull the JSON spec out of a model reply (```json block or the outermost braces)."""
+def _json_candidates(text: str) -> list[dict]:
+    """JSON objects in a model reply: fenced blocks (last first), else the outermost braces."""
     blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
-    candidates = blocks[::-1]
-    if not candidates and "{" in text:
-        candidates = [text[text.index("{"): text.rindex("}") + 1]]
-    for cand in candidates:
+    raw = blocks[::-1]
+    if not raw and "{" in text and "}" in text:
+        raw = [text[text.index("{"): text.rindex("}") + 1]]
+    found = []
+    for cand in raw:
         for attempt in (cand, re.sub(r",\s*([}\]])", r"\1", cand)):  # tolerate trailing commas
             try:
-                spec = json.loads(attempt)
+                obj = json.loads(attempt)
             except json.JSONDecodeError:
                 continue
-            if isinstance(spec, dict) and isinstance(spec.get("nodes"), list):
-                return spec
+            if isinstance(obj, dict):
+                found.append(obj)
+                break
+    return found
+
+
+def extract_json(text: str) -> dict:
+    found = _json_candidates(text)
+    if not found:
+        raise DesignError("no JSON object found in the reply")
+    return found[0]
+
+
+def extract_spec(text: str) -> dict:
+    """Pull a full node spec out of a model reply."""
+    for obj in _json_candidates(text):
+        if isinstance(obj.get("nodes"), list):
+            return obj
     raise DesignError("no valid JSON spec found in the reply")
 
 
@@ -71,13 +90,19 @@ def _render(spec: dict, path: str) -> dict:
 class Designer:
     def __init__(self, client: VLMClient | None = None, max_repairs: int = 2, log: Log = print):
         self.client = client or VLMClient()
+        if self.client.log is None:
+            self.client.log = log
         self.max_repairs = max_repairs
         self.log = log
 
+    def _repairing(self, messages: list[dict], reply: str, prompt: str) -> list[dict]:
+        return messages + [{"role": "assistant", "content": reply},
+                           {"role": "user", "content": prompt}]
+
     def _ask_spec(self, messages: list[dict]) -> tuple[dict, str]:
-        """Ask for a spec; feed build/parse errors back until it builds."""
+        """Ask for a full spec; feed build/parse errors back until it builds."""
         for attempt in range(self.max_repairs + 1):
-            reply = self.client.chat(messages)
+            reply = self.client.chat(messages, spec_schema(), "build_spec")
             try:
                 spec = extract_spec(reply)
                 build(spec)
@@ -86,10 +111,36 @@ class Designer:
                 if attempt == self.max_repairs:
                     raise DesignError(f"model could not produce a valid spec: {e}") from e
                 self.log(f"[vlm] repairing: {e}")
-                messages = messages + [
-                    {"role": "assistant", "content": reply},
-                    {"role": "user", "content": prompts.REPAIR.format(error=e)},
-                ]
+                messages = self._repairing(messages, reply, prompts.REPAIR.format(error=e))
+        raise AssertionError("unreachable")
+
+    def _interpret(self, reply: str, spec: dict) -> tuple[dict, bool]:
+        """Turn a refinement reply into (new spec, finished?). Accepts a patch, a full
+        replacement spec, or the plain word DONE."""
+        if is_done(reply):
+            return spec, True
+        obj = extract_json(reply)
+        if isinstance(obj.get("nodes"), list):  # the model rewrote the whole spec
+            candidate, finished = obj, bool(obj.get("done"))
+        elif obj.get("done") and not obj.get("edits") and not obj.get("set"):
+            return spec, True
+        else:
+            candidate, finished = apply_patch(spec, obj), bool(obj.get("done"))
+        build(candidate)
+        return candidate, finished
+
+    def _refine(self, messages: list[dict], spec: dict) -> tuple[dict, bool, str]:
+        """Ask for a patch; feed patch/build errors back until it applies and builds."""
+        for attempt in range(self.max_repairs + 1):
+            reply = self.client.chat(messages, patch_schema(), "build_patch")
+            try:
+                new_spec, finished = self._interpret(reply, spec)
+                return new_spec, finished, reply
+            except (DesignError, BuildError, PatchError) as e:
+                if attempt == self.max_repairs:
+                    raise DesignError(f"model could not produce a valid patch: {e}") from e
+                self.log(f"[vlm] repairing: {e}")
+                messages = self._repairing(messages, reply, prompts.REPAIR_PATCH.format(error=e))
         raise AssertionError("unreachable")
 
     def design(self, prompt: str, out_dir: str, name: str = "build", iterations: int = 3,
@@ -125,16 +176,15 @@ class Designer:
                 content.append(image_part(reference))
             content.append(image_part(render_path))
             messages = [system, {"role": "user", "content": content}]
-            reply = self.client.chat(messages)
-            history.append(reply)
-            if is_done(reply):
-                self.log(f"[vlm] model is satisfied after iteration {it}")
-                done_at = it
-                break
             try:
-                spec, _ = self._check(reply, messages)
+                spec, finished, reply = self._refine(messages, spec)
             except DesignError as e:
                 self.log(f"[vlm] keeping the previous spec: {e}")
+                done_at = it
+                break
+            history.append(reply)
+            if finished:
+                self.log(f"[vlm] model is satisfied after iteration {it}")
                 done_at = it
                 break
 
@@ -147,19 +197,6 @@ class Designer:
                             preview_path=result["preview_path"], render_path=render_path,
                             reference_path=reference, iterations=done_at, history=history,
                             stats={**result, **stats})
-
-    def _check(self, reply: str, messages: list[dict]) -> tuple[dict, str]:
-        """Use the spec in an improvement reply, repairing it if it does not build."""
-        try:
-            spec = extract_spec(reply)
-            build(spec)
-            return spec, reply
-        except (DesignError, BuildError) as e:
-            self.log(f"[vlm] repairing: {e}")
-            return self._ask_spec(messages + [
-                {"role": "assistant", "content": reply},
-                {"role": "user", "content": prompts.REPAIR.format(error=e)},
-            ])
 
 
 def make_reference(prompt: str, path: str, seed: int = 0, backend: str = "auto",

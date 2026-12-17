@@ -118,9 +118,14 @@ def main(argv: list[str] | None = None) -> int:
                           "(default $MC3D_VLM_URL or http://localhost:11434/v1 = Ollama)")
     p_design.add_argument("--vlm-model", default=None,
                           help="model name (default $MC3D_VLM_MODEL or qwen2.5vl:7b)")
+    p_design.add_argument("--no-structured", action="store_true",
+                          help="do not send a JSON schema (use for servers without constrained output)")
     p_design.add_argument("--mc-version", default=DEFAULT_MC_VERSION, choices=list(DATA_VERSIONS))
     p_design.add_argument("--seed", type=int, default=0)
     p_design.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"))
+
+    p_schema = sub.add_parser("schema", help="print the JSON schema used for structured VLM output")
+    p_schema.add_argument("--patch", action="store_true", help="the refinement patch schema")
 
     p_info = sub.add_parser("api-info", help="show the API of a Hugging Face Space")
     p_info.add_argument("space", help="e.g. trellis-community/TRELLIS")
@@ -141,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--vlm-url", default=None,
                          help="VLM for /ai3d build (default $MC3D_VLM_URL or local Ollama)")
     p_serve.add_argument("--vlm-model", default=None)
+    p_serve.add_argument("--no-structured", action="store_true",
+                         help="do not send a JSON schema to the VLM")
     p_serve.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"))
     p_serve.add_argument("--trellis-dir", default=os.environ.get("MC3D_TRELLIS_DIR"),
                          help="path of the TRELLIS checkout (default $MC3D_TRELLIS_DIR)")
@@ -166,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 1
         return 0
+    if args.command == "schema":
+        import json as _json
+        from .nodes.schema import patch_schema, spec_schema
+        print(_json.dumps(patch_schema() if args.patch else spec_schema(), indent=2))
+        return 0
     if args.command == "design":
         from .vlm.client import VLMClient
         from .vlm.loop import Designer, DesignError, make_reference
@@ -174,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
             client.url = args.vlm_url
         if args.vlm_model:
             client.model = args.vlm_model
+        if args.no_structured:
+            client.structured = False
         out = _output(args, _slug(args.prompt))
         out_dir, name = os.path.dirname(os.path.abspath(out)), os.path.splitext(os.path.basename(out))[0]
         try:
@@ -196,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         if args.trellis_dir:
             os.environ["MC3D_TRELLIS_DIR"] = args.trellis_dir
+        if args.no_structured:
+            os.environ["MC3D_VLM_STRUCTURED"] = "0"
         from .server import serve
         serve(args.host, args.port, args.backend, args.out_dir, args.hf_token, args.api_key,
               args.quality, args.steps, not args.no_warmup, args.vlm_url, args.vlm_model)

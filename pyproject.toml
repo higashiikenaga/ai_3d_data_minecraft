@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "nbtlib>=2.0"]
+dev = ["pytest", "nbtlib>=2.0", "jsonschema>=4.0"]
 
 [project.scripts]
 mc3d = "mc3d.cli:main"
